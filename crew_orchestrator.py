@@ -1,0 +1,611 @@
+import csv
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from crewai.flow.flow import (
+    Flow,
+    start,
+    listen,
+)
+
+
+BASE_DIR = Path(
+    __file__
+).resolve().parent
+
+OUTPUTS_DIR = (
+    BASE_DIR / "outputs"
+)
+
+PLANNING = (
+    BASE_DIR / "planning_agent.py"
+)
+
+PAPER_SEARCH = (
+    BASE_DIR / "paper_search.py"
+)
+
+RELEVANCE = (
+    BASE_DIR / "relevance_agent.py"
+)
+
+ANALYSIS = (
+    BASE_DIR / "analysis_agent.py"
+)
+
+GAP = (
+    BASE_DIR / "gap_agent.py"
+)
+
+REPORT = (
+    BASE_DIR / "report_agent.py"
+)
+
+
+def dry_run():
+
+    return os.getenv(
+        "DRY_RUN",
+        "0",
+    ).lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
+def safe_name(topic):
+
+    name = topic.lower()
+
+    name = re.sub(
+        r"[^a-z0-9]+",
+        "_",
+        name,
+    )
+
+    name = name.strip("_")
+
+    return (
+        name[:80]
+        or "research_topic"
+    )
+
+
+def run_script(
+    script,
+    topic,
+    run_dir,
+):
+
+    environment = os.environ.copy()
+
+    environment[
+        "RUN_DIR"
+    ] = str(run_dir)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            topic,
+        ],
+        cwd=str(BASE_DIR),
+        env=environment,
+    )
+
+    if result.returncode != 0:
+
+        raise RuntimeError(
+            f"{script.name} failed "
+            f"with exit code "
+            f"{result.returncode}"
+        )
+
+
+def verify(
+    path,
+    description,
+):
+
+    if not path.exists():
+
+        raise FileNotFoundError(
+            f"{description} missing:\n"
+            f"{path}"
+        )
+
+    print(
+        f"✓ {description}"
+    )
+
+
+def read_csv(path):
+
+    with open(
+        path,
+        "r",
+        encoding="utf-8",
+        newline="",
+    ) as file:
+
+        return list(
+            csv.DictReader(file)
+        )
+
+
+class LiteratureSurveyFlow(
+    Flow
+):
+
+    @start()
+    def get_topic(self):
+
+        print("\n" + "=" * 80)
+
+        print(
+            "MULTI-AGENT ACADEMIC "
+            "LITERATURE SURVEY"
+        )
+
+        print("=" * 80)
+
+        topic = input(
+            "\nResearch topic: "
+        ).strip()
+
+        if not topic:
+
+            raise ValueError(
+                "Research topic cannot be empty."
+            )
+
+        folder = (
+            OUTPUTS_DIR
+            / safe_name(topic)
+        )
+
+        folder.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+
+        self.state[
+            "topic"
+        ] = topic
+
+        self.state[
+            "run_dir"
+        ] = folder
+
+        print(
+            f"\nTopic: {topic}"
+        )
+
+        print(
+            f"Output:\n{folder}"
+        )
+
+        print(
+            "\nMode: "
+            + (
+                "DRY RUN"
+                if dry_run()
+                else "REAL GEMINI"
+            )
+        )
+
+        return topic
+
+    @listen(get_topic)
+    def planning(
+        self,
+        topic,
+    ):
+
+        run_dir = self.state[
+            "run_dir"
+        ]
+
+        print(
+            "\n" + "=" * 80
+        )
+
+        print(
+            "STAGE 1: PLANNING"
+        )
+
+        print(
+            "=" * 80
+        )
+
+        run_script(
+            PLANNING,
+            topic,
+            run_dir,
+        )
+
+        verify(
+            run_dir
+            / "research_plan.json",
+            "Research plan",
+        )
+
+        return topic
+
+    @listen(planning)
+    def retrieval(
+        self,
+        topic,
+    ):
+
+        run_dir = self.state[
+            "run_dir"
+        ]
+
+        print(
+            "\n" + "=" * 80
+        )
+
+        print(
+            "STAGE 2: LITERATURE RETRIEVAL"
+        )
+
+        print(
+            "=" * 80
+        )
+
+        run_script(
+            PAPER_SEARCH,
+            topic,
+            run_dir,
+        )
+
+        path = (
+            run_dir
+            / "candidate_papers.csv"
+        )
+
+        verify(
+            path,
+            "Candidate papers",
+        )
+
+        papers = read_csv(
+            path
+        )
+
+        self.state[
+            "candidate_count"
+        ] = len(papers)
+
+        print(
+            f"Candidates: {len(papers)}"
+        )
+
+        return topic
+
+    @listen(retrieval)
+    def relevance(
+        self,
+        topic,
+    ):
+
+        run_dir = self.state[
+            "run_dir"
+        ]
+
+        print(
+            "\n" + "=" * 80
+        )
+
+        print(
+            "STAGE 3: RELEVANCE"
+        )
+
+        print(
+            "=" * 80
+        )
+
+        run_script(
+            RELEVANCE,
+            topic,
+            run_dir,
+        )
+
+        path = (
+            run_dir
+            / "relevance_evaluated.csv"
+        )
+
+        verify(
+            path,
+            "Relevance results",
+        )
+
+        rows = read_csv(
+            path
+        )
+
+        evaluated = [
+            row
+            for row in rows
+            if row.get(
+                "gemini_status",
+                "",
+            )
+            in {
+                "evaluated",
+                "dry_run",
+            }
+        ]
+
+        relevant = [
+            row
+            for row in rows
+            if row.get(
+                "gemini_relevant",
+                "",
+            ).lower()
+            == "true"
+        ]
+
+        self.state[
+            "evaluated_count"
+        ] = len(evaluated)
+
+        self.state[
+            "relevant_count"
+        ] = len(relevant)
+
+        print(
+            f"Evaluated: "
+            f"{len(evaluated)}/{len(rows)}"
+        )
+
+        print(
+            f"Relevant: "
+            f"{len(relevant)}"
+        )
+
+        return topic
+
+    @listen(relevance)
+    def analysis(
+        self,
+        topic,
+    ):
+
+        run_dir = self.state[
+            "run_dir"
+        ]
+
+        print(
+            "\n" + "=" * 80
+        )
+
+        print(
+            "STAGE 4: ANALYSIS"
+        )
+
+        print(
+            "=" * 80
+        )
+
+        run_script(
+            ANALYSIS,
+            topic,
+            run_dir,
+        )
+
+        analysis_dir = (
+            run_dir / "analysis"
+        )
+
+        verify(
+            analysis_dir
+            / "basic_analysis.json",
+            "Basic analysis",
+        )
+
+        verify(
+            analysis_dir
+            / "semantic_analysis.json",
+            "Semantic analysis",
+        )
+
+        return topic
+
+    @listen(analysis)
+    def gaps(
+        self,
+        topic,
+    ):
+
+        run_dir = self.state[
+            "run_dir"
+        ]
+
+        print(
+            "\n" + "=" * 80
+        )
+
+        print(
+            "STAGE 5: RESEARCH GAPS"
+        )
+
+        print(
+            "=" * 80
+        )
+
+        run_script(
+            GAP,
+            topic,
+            run_dir,
+        )
+
+        verify(
+            run_dir
+            / "gaps"
+            / "research_gaps.json",
+            "Research gaps",
+        )
+
+        return topic
+
+    @listen(gaps)
+    def report(
+        self,
+        topic,
+    ):
+
+        run_dir = self.state[
+            "run_dir"
+        ]
+
+        print(
+            "\n" + "=" * 80
+        )
+
+        print(
+            "STAGE 6: FINAL REPORT"
+        )
+
+        print(
+            "=" * 80
+        )
+
+        run_script(
+            REPORT,
+            topic,
+            run_dir,
+        )
+
+        report_dir = (
+            run_dir / "report"
+        )
+
+        verify(
+            report_dir
+            / "final_report.json",
+            "Final JSON report",
+        )
+
+        verify(
+            report_dir
+            / "final_literature_survey.md",
+            "Final Markdown survey",
+        )
+
+        return topic
+
+    @listen(report)
+    def finalize(
+        self,
+        topic,
+    ):
+
+        run_dir = self.state[
+            "run_dir"
+        ]
+
+        candidates = self.state.get(
+            "candidate_count",
+            0,
+        )
+
+        evaluated = self.state.get(
+            "evaluated_count",
+            0,
+        )
+
+        relevant = self.state.get(
+            "relevant_count",
+            0,
+        )
+
+        status = (
+            "SUCCESS"
+            if evaluated == candidates
+            else "PARTIAL"
+        )
+
+        metadata = {
+            "research_topic": topic,
+            "candidate_papers": candidates,
+            "papers_evaluated": evaluated,
+            "relevant_papers": relevant,
+            "status": status,
+            "mode": (
+                "DRY_RUN"
+                if dry_run()
+                else "GEMINI"
+            ),
+        }
+
+        with open(
+            run_dir
+            / "pipeline_metadata.json",
+            "w",
+            encoding="utf-8",
+        ) as file:
+
+            json.dump(
+                metadata,
+                file,
+                indent=4,
+            )
+
+        print(
+            "\n" + "=" * 80
+        )
+
+        print(
+            "PIPELINE COMPLETE"
+        )
+
+        print("=" * 80)
+
+        print(
+            f"\nTopic: {topic}"
+        )
+
+        print(
+            f"Candidates: {candidates}"
+        )
+
+        print(
+            f"Evaluated: "
+            f"{evaluated}/{candidates}"
+        )
+
+        print(
+            f"Relevant: {relevant}"
+        )
+
+        print(
+            f"Status: {status}"
+        )
+
+        print(
+            f"\nOutput directory:\n"
+            f"{run_dir}"
+        )
+
+        print(
+            f"\nFinal report:\n"
+            f"{run_dir / 'report' / 'final_literature_survey.md'}"
+        )
+
+        return metadata
+
+
+if __name__ == "__main__":
+
+    flow = LiteratureSurveyFlow()
+
+    flow.kickoff()
