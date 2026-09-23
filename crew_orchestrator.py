@@ -29,6 +29,10 @@ PAPER_SEARCH = (
     BASE_DIR / "paper_search.py"
 )
 
+ASTAR = (
+    BASE_DIR / "astar_search.py"
+)
+
 RELEVANCE = (
     BASE_DIR / "relevance_agent.py"
 )
@@ -290,6 +294,87 @@ class LiteratureSurveyFlow(
         return topic
 
     @listen(retrieval)
+    def astar(
+        self,
+        topic,
+    ):
+
+        run_dir = self.state[
+            "run_dir"
+        ]
+
+        print(
+            "\n" + "=" * 80
+        )
+
+        print(
+            "STAGE 3: A* PAPER SELECTION"
+        )
+
+        print(
+            "=" * 80
+        )
+
+        run_script(
+            ASTAR,
+            topic,
+            run_dir,
+        )
+
+        astar_path = (
+            run_dir
+            / "astar_results.json"
+        )
+
+        verify(
+            astar_path,
+            "A* results",
+        )
+
+        import json as _json
+        with open(
+            astar_path,
+            "r",
+            encoding="utf-8",
+        ) as _f:
+            _astar = _json.load(_f)
+
+        self.state[
+            "astar_nodes"
+        ] = _astar.get(
+            "graph_stats", {}
+        ).get("nodes", 0)
+
+        self.state[
+            "astar_edges"
+        ] = _astar.get(
+            "graph_stats", {}
+        ).get("paper_paper_edges", 0)
+
+        self.state[
+            "astar_visited"
+        ] = _astar.get(
+            "papers_visited", 0
+        )
+
+        print(
+            f"Graph nodes: "
+            f"{self.state['astar_nodes']}"
+        )
+
+        print(
+            f"Graph edges: "
+            f"{self.state['astar_edges']}"
+        )
+
+        print(
+            f"Papers visited by A*: "
+            f"{self.state['astar_visited']}"
+        )
+
+        return topic
+
+    @listen(astar)
     def relevance(
         self,
         topic,
@@ -304,7 +389,7 @@ class LiteratureSurveyFlow(
         )
 
         print(
-            "STAGE 3: RELEVANCE"
+            "STAGE 4: RELEVANCE"
         )
 
         print(
@@ -389,7 +474,7 @@ class LiteratureSurveyFlow(
         )
 
         print(
-            "STAGE 4: ANALYSIS"
+            "STAGE 5: ANALYSIS"
         )
 
         print(
@@ -435,7 +520,7 @@ class LiteratureSurveyFlow(
         )
 
         print(
-            "STAGE 5: RESEARCH GAPS"
+            "STAGE 6: RESEARCH GAPS"
         )
 
         print(
@@ -472,7 +557,7 @@ class LiteratureSurveyFlow(
         )
 
         print(
-            "STAGE 6: FINAL REPORT"
+            "STAGE 7: FINAL REPORT"
         )
 
         print(
@@ -544,6 +629,15 @@ class LiteratureSurveyFlow(
                 "DRY_RUN"
                 if dry_run()
                 else "GEMINI"
+            ),
+            "astar_graph_nodes": self.state.get(
+                "astar_nodes", 0
+            ),
+            "astar_graph_edges": self.state.get(
+                "astar_edges", 0
+            ),
+            "astar_papers_visited": self.state.get(
+                "astar_visited", 0
             ),
         }
 

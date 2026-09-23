@@ -2,7 +2,12 @@ import os
 import re
 import sys
 import csv
+import time
+
 import requests
+from dotenv import load_dotenv
+
+load_dotenv()
 
 
 OPENALEX_URL = (
@@ -10,6 +15,23 @@ OPENALEX_URL = (
 )
 
 CANDIDATE_COUNT = 30
+
+# ── Retry configuration ────────────────────────────────────────────────────
+MAX_RETRIES = 3          # maximum number of attempts
+BACKOFF_BASE = 2         # seconds: attempt 1 → 2s, 2 → 4s, 3 → 8s
+MAX_RETRY_AFTER = 30     # cap Retry-After header at 30 s to avoid hanging
+
+# HTTP status codes that are transient and worth retrying
+RETRYABLE_CODES = {429, 500, 502, 503, 504}
+
+# Polite pool: OpenAlex serves requests faster when a contact email is provided
+# Set CONTACT_EMAIL=your@email in .env to opt in (never logged to terminal)
+_CONTACT = os.getenv("CONTACT_EMAIL", "").strip()
+
+_USER_AGENT = "MultiAgentLiteratureSurvey/1.0"
+_BASE_PARAMS_EXTRA = (
+    {"mailto": _CONTACT} if _CONTACT else {}
+)
 
 STOPWORDS = {
     "a", "an", "the", "and", "or",
@@ -211,24 +233,115 @@ def relevance_score(
 
 
 def search(topic):
+    """
+    Fetch candidate papers from OpenAlex with exponential-backoff retry.
+
+    Retries on HTTP 429 (rate limit) and transient 5xx errors.
+    Respects the Retry-After response header when present and reasonable.
+    Raises a clear RuntimeError if all retries are exhausted.
+    """
 
     params = {
         "search": topic,
         "per-page": CANDIDATE_COUNT,
         "sort": "relevance_score:desc",
+        **_BASE_PARAMS_EXTRA,
     }
 
-    response = requests.get(
-        OPENALEX_URL,
-        params=params,
-        timeout=30,
-    )
+    headers = {
+        "User-Agent": _USER_AGENT,
+    }
 
-    response.raise_for_status()
+    last_error = None
 
-    return response.json().get(
-        "results",
-        [],
+    for attempt in range(1, MAX_RETRIES + 1):
+
+        print(
+            f"OpenAlex request attempt "
+            f"{attempt}/{MAX_RETRIES}"
+        )
+
+        try:
+
+            response = requests.get(
+                OPENALEX_URL,
+                params=params,
+                headers=headers,
+                timeout=30,
+            )
+
+            if response.status_code not in RETRYABLE_CODES:
+                # Non-retryable error (e.g. 400, 404) → fail immediately
+                response.raise_for_status()
+
+            if response.ok:
+                return response.json().get(
+                    "results",
+                    [],
+                )
+
+            # ── Retryable status code ──────────────────────────────────────
+            status = response.status_code
+
+            # Honour Retry-After header if present and within our cap
+            retry_after_raw = response.headers.get(
+                "Retry-After", ""
+            )
+
+            if retry_after_raw.isdigit():
+                delay = min(
+                    int(retry_after_raw),
+                    MAX_RETRY_AFTER,
+                )
+            else:
+                delay = BACKOFF_BASE ** attempt
+
+            label = (
+                "rate limited (HTTP 429)"
+                if status == 429
+                else f"transient error (HTTP {status})"
+            )
+
+            last_error = (
+                f"OpenAlex {label} on attempt {attempt}."
+            )
+
+            if attempt < MAX_RETRIES:
+                print(
+                    f"OpenAlex {label}. "
+                    f"Retrying in {delay} seconds..."
+                )
+                time.sleep(delay)
+
+            else:
+                print(
+                    f"OpenAlex {label}. "
+                    f"No more retries."
+                )
+
+        except requests.exceptions.RequestException as exc:
+
+            last_error = str(exc)
+
+            if attempt < MAX_RETRIES:
+                delay = BACKOFF_BASE ** attempt
+                print(
+                    f"OpenAlex request failed: {exc}. "
+                    f"Retrying in {delay} seconds..."
+                )
+                time.sleep(delay)
+
+            else:
+                print(
+                    f"OpenAlex request failed: {exc}. "
+                    f"No more retries."
+                )
+
+    raise RuntimeError(
+        f"OpenAlex rate limit or network error after "
+        f"{MAX_RETRIES} retries. "
+        f"Please wait a moment and try again.\n"
+        f"Last error: {last_error}"
     )
 
 
