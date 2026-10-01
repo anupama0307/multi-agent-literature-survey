@@ -104,6 +104,7 @@ python crew_orchestrator.py
 ```
 .
 ├── app.py                  # Streamlit interactive UI application
+├── astar_search.py         # A* graph search for paper prioritisation
 ├── crew_orchestrator.py    # CrewAI flow orchestrator
 ├── gemini_client.py        # Multi-provider LLM client with key rotation & fallback
 ├── paper_search.py         # OpenAlex paper search engine
