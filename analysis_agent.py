@@ -1,3 +1,24 @@
+"""
+Literature Analysis Agent
+-------------------------
+Stage 5 in the Multi-Agent Literature Survey System.
+
+Role & Objective:
+- Filters for relevant papers (`gemini_relevant == "true"`) from relevance_evaluated.csv.
+- Computes quantitative bibliometric analysis:
+    * Total, average, and maximum citations.
+    * Publication year span (earliest to latest).
+- Generates data visualization charts:
+    * `publication_year_distribution.png` (bar chart).
+    * `citation_comparison.png` (horizontal bar chart).
+- Performs deep qualitative semantic extraction (in batches of 5):
+    * Extracts per-paper methodology, task, dataset, metrics, findings, and limitations.
+    * Executes a cross-paper synthesis to surface common patterns and divergence.
+- Writes structured artifacts:
+    * `outputs/<topic>/analysis/basic_analysis.json`
+    * `outputs/<topic>/analysis/semantic_analysis.json`
+"""
+
 import os
 import sys
 import json
@@ -16,7 +37,9 @@ REQUEST_DELAY = 5
 
 
 def get_run_dir():
-
+    """
+    Returns the current execution directory path from RUN_DIR (default: 'outputs').
+    """
     return os.getenv(
         "RUN_DIR",
         "outputs",
@@ -24,7 +47,10 @@ def get_run_dir():
 
 
 def is_dry_run():
-
+    """
+    Checks if execution is running in dry-run mode (DRY_RUN=1).
+    Dry-run skips calling the LLM and produces structured placeholder analysis.
+    """
     return os.getenv(
         "DRY_RUN",
         "0",
@@ -36,21 +62,19 @@ def is_dry_run():
 
 
 def get_topic():
-
+    """
+    Retrieves the research topic string from command-line arguments or prompts user input.
+    """
     if len(sys.argv) > 1:
-
         topic = " ".join(
             sys.argv[1:]
         ).strip()
-
     else:
-
         topic = input(
             "Research topic: "
         ).strip()
 
     if not topic:
-
         raise ValueError(
             "Research topic cannot be empty."
         )
@@ -59,24 +83,28 @@ def get_topic():
 
 
 def clean_json(text):
-
+    """
+    Strips markdown code blocks (```json ... ```) to extract raw JSON string.
+    """
     text = text.strip()
-
     text = text.replace(
         "```json",
         "",
     )
-
     text = text.replace(
         "```",
         "",
     )
-
     return text.strip()
 
 
 def basic_analysis(df):
-
+    """
+    Performs bibliometric calculations on the subset of relevant papers:
+    - Count of papers
+    - Earliest and latest publication years
+    - Total, mean, and maximum citation counts
+    """
     years = pd.to_numeric(
         df["year"],
         errors="coerce",
@@ -123,7 +151,10 @@ def create_charts(
     df,
     directory,
 ):
-
+    """
+    Generates and saves publication year distribution and citation comparison plots.
+    Saves outputs as PNG images in the analysis subdirectory.
+    """
     os.makedirs(
         directory,
         exist_ok=True,
@@ -135,7 +166,6 @@ def create_charts(
     ).dropna()
 
     if len(years):
-
         counts = (
             years
             .value_counts()
@@ -145,25 +175,19 @@ def create_charts(
         plt.figure(
             figsize=(9, 5)
         )
-
         counts.plot(
             kind="bar"
         )
-
         plt.title(
             "Publication Year Distribution"
         )
-
         plt.xlabel(
             "Year"
         )
-
         plt.ylabel(
             "Number of Papers"
         )
-
         plt.tight_layout()
-
         plt.savefig(
             os.path.join(
                 directory,
@@ -171,7 +195,6 @@ def create_charts(
             ),
             bbox_inches="tight",
         )
-
         plt.close()
 
     citations = pd.to_numeric(
@@ -180,26 +203,20 @@ def create_charts(
     ).fillna(0)
 
     if len(citations):
-
         plt.figure(
             figsize=(10, 8)
         )
-
         plt.barh(
             df["title"].astype(str),
             citations,
         )
-
         plt.title(
             "Citation Comparison"
         )
-
         plt.xlabel(
             "Citation Count"
         )
-
         plt.tight_layout()
-
         plt.savefig(
             os.path.join(
                 directory,
@@ -207,12 +224,13 @@ def create_charts(
             ),
             bbox_inches="tight",
         )
-
         plt.close()
 
 
 def dry_semantic(df):
-
+    """
+    Provides mock semantic results for dry-run mode without invoking LLMs.
+    """
     return {
         "paper_analysis": [
             {
@@ -253,25 +271,17 @@ def dry_semantic(df):
     }
 
 
-# ================================================================
-# STAGE A: PER-BATCH PAPER ANALYSIS
-#
-# Instead of sending every paper's full abstract in ONE prompt
-# (which is what blew past Groq's 8,000 TPM limit), we send a
-# handful of papers per request, the same way relevance_agent.py
-# already batches its calls.
-# ================================================================
-
 def build_batch_prompt(
     topic,
     plan,
     batch,
 ):
-
+    """
+    Builds LLM prompt for extracting methodology, application, dataset, metrics,
+    findings, and limitations for a small batch of papers.
+    """
     papers = []
-
     for _, row in batch:
-
         papers.append({
             "title": row["title"],
             "authors": row["authors"],
@@ -340,7 +350,10 @@ def run_batched_paper_analysis(
     plan,
     df,
 ):
-
+    """
+    Executes batched LLM analysis across all relevant papers to adhere to token limits.
+    Iterates through batches of BATCH_SIZE (5), calls Gemini/Groq, and aggregates results.
+    """
     papers = list(
         df.iterrows()
     )
@@ -360,7 +373,6 @@ def run_batched_paper_analysis(
         batches,
         start=1,
     ):
-
         print(
             f"\nAnalysis batch "
             f"{batch_number}/"
@@ -369,7 +381,6 @@ def run_batched_paper_analysis(
         )
 
         try:
-
             response = (
                 manager.generate_content(
                     contents=build_batch_prompt(
@@ -390,7 +401,6 @@ def run_batched_paper_analysis(
                 batch_results,
                 list,
             ):
-
                 raise ValueError(
                     "Expected a JSON array "
                     "of per-paper analyses."
@@ -401,22 +411,18 @@ def run_batched_paper_analysis(
             )
 
         except Exception as error:
-
             print(
                 "\nAnalysis batch failed:"
             )
-
             print(
                 str(error)
             )
-
             print(
                 "Recording a placeholder "
                 "for this batch and continuing."
             )
 
             for _, row in batch:
-
                 paper_analysis.append({
                     "paper_title": row[
                         "title"
@@ -442,7 +448,6 @@ def run_batched_paper_analysis(
                 })
 
         if batch_number < len(batches):
-
             time.sleep(
                 REQUEST_DELAY
             )
@@ -450,21 +455,15 @@ def run_batched_paper_analysis(
     return paper_analysis
 
 
-# ================================================================
-# STAGE B: CROSS-PAPER COMPARISON
-#
-# This runs as its own, separate, much smaller request. It uses
-# the already-extracted per-paper analyses (short structured
-# fields) rather than the raw abstracts, so this prompt stays
-# small no matter how many papers were analyzed above.
-# ================================================================
-
 def build_comparison_prompt(
     topic,
     plan,
     paper_analysis,
 ):
-
+    """
+    Constructs prompt for cross-paper synthesis based on the structured per-paper analyses.
+    Prompts the LLM to identify common methodologies, tasks, datasets, metrics, and limitations.
+    """
     return f"""
 You are the Literature Analysis Agent.
 
@@ -514,14 +513,16 @@ def run_cross_paper_comparison(
     plan,
     paper_analysis,
 ):
-
+    """
+    Executes cross-paper synthesis via LLM request using structured per-paper inputs.
+    Returns comparison dictionary or empty fallback structure if generation fails.
+    """
     print(
         "\nSending cross-paper comparison "
         "to Gemini..."
     )
 
     try:
-
         response = (
             manager.generate_content(
                 contents=build_comparison_prompt(
@@ -539,15 +540,12 @@ def run_cross_paper_comparison(
         )
 
     except Exception as error:
-
         print(
             "\nCross-paper comparison failed:"
         )
-
         print(
             str(error)
         )
-
         print(
             "Recording an empty comparison "
             "and continuing."
@@ -565,25 +563,28 @@ def run_cross_paper_comparison(
 
 
 def main():
-
+    """
+    Main routine for Literature Analysis Agent:
+    1. Loads evaluated papers and filters to relevant ones.
+    2. Computes basic bibliometrics and renders visualization charts.
+    3. Runs batched per-paper semantic analysis and cross-paper comparison.
+    4. Writes basic_analysis.json and semantic_analysis.json into analysis directory.
+    """
     print("=" * 80)
     print("ANALYSIS AGENT")
     print("=" * 80)
 
     topic = get_topic()
-
     run_dir = get_run_dir()
 
     relevance_file = os.path.join(
         run_dir,
         "relevance_evaluated.csv",
     )
-
     plan_file = os.path.join(
         run_dir,
         "research_plan.json",
     )
-
     analysis_dir = os.path.join(
         run_dir,
         "analysis",
@@ -608,7 +609,6 @@ def main():
     ].copy()
 
     if len(df) == 0:
-
         raise RuntimeError(
             "No relevant papers available."
         )
@@ -618,7 +618,6 @@ def main():
         "r",
         encoding="utf-8",
     ) as file:
-
         plan = json.load(
             file
         )
@@ -638,18 +637,15 @@ def main():
     )
 
     if is_dry_run():
-
         print(
             "\nDRY RUN: "
             "Skipping Gemini semantic analysis."
         )
-
         semantic = dry_semantic(
             df
         )
 
     else:
-
         manager = (
             get_gemini_manager()
         )
@@ -690,7 +686,6 @@ def main():
         "w",
         encoding="utf-8",
     ) as file:
-
         json.dump(
             basic,
             file,
@@ -705,7 +700,6 @@ def main():
         "w",
         encoding="utf-8",
     ) as file:
-
         json.dump(
             semantic,
             file,

@@ -1,3 +1,20 @@
+"""
+Research Gap Identification Agent
+---------------------------------
+Stage 6 in the Multi-Agent Literature Survey System.
+
+Role & Objective:
+- Analyzes relevant papers, research plan, and semantic analysis extractions.
+- Identifies critical research gaps, under-studied areas, methodological limitations,
+  and open questions in the literature.
+- Employs a tournament-style pairwise reduce algorithm:
+    * Batches papers in groups of BATCH_SIZE (5).
+    * Evaluates each batch to discover preliminary gap signals.
+    * Progressively merges pairs of batch findings to stay comfortably below LLM token/rate limits.
+    * Synthesizes a unified, evidence-based research gap report with confidence ratings.
+- Saves findings to `outputs/<topic>/gaps/research_gaps.json`.
+"""
+
 import os
 import sys
 import json
@@ -13,6 +30,10 @@ REQUEST_DELAY = 5
 
 
 def get_topic():
+    """
+    Retrieves the research topic string from command-line arguments (sys.argv)
+    or prompts interactive user input from the console.
+    """
     if len(sys.argv) > 1:
         return " ".join(sys.argv[1:]).strip()
 
@@ -29,6 +50,10 @@ def get_topic():
 
 
 def get_run_dir():
+    """
+    Determines the output directory path for saving research gaps.
+    Defaults to RUN_DIR or generates a sanitized name under outputs/.
+    """
     run_dir = os.environ.get(
         "RUN_DIR",
         "",
@@ -52,6 +77,10 @@ def get_run_dir():
 
 
 def is_dry_run():
+    """
+    Checks if execution is set to dry-run mode (DRY_RUN=1).
+    Dry-run mode skips external LLM calls and returns placeholder gap findings.
+    """
     return (
         os.environ.get(
             "DRY_RUN",
@@ -62,6 +91,9 @@ def is_dry_run():
 
 
 def clean_json(text):
+    """
+    Strips markdown code fences (```json ... ```) from LLM output for JSON decoding.
+    """
     text = text.strip()
 
     if text.startswith("```"):
@@ -85,6 +117,9 @@ def dry_gaps(
     topic,
     df,
 ):
+    """
+    Generates a deterministic fallback gap analysis structure in dry-run mode.
+    """
     return {
         "research_topic": topic,
 
@@ -132,6 +167,10 @@ def build_batch_prompt(
     papers,
     semantic_batch,
 ):
+    """
+    Builds LLM prompt for uncovering preliminary research gaps in a single batch of papers.
+    Combines the paper abstracts and semantic analysis notes for contextual grounding.
+    """
     return f"""
 You are the Research Gap Identification Agent.
 
@@ -203,6 +242,10 @@ def run_gap_batch(
     batch_number,
     total_batches,
 ):
+    """
+    Sends a batch of papers to Gemini/Groq to extract batch-level research gaps.
+    Catches errors and returns empty structures gracefully on transient failures.
+    """
     print(
         f"\nGap batch "
         f"{batch_number}/{total_batches} "
@@ -257,13 +300,9 @@ def build_pairwise_merge_prompt(
     result_b,
 ):
     """
-    Merges exactly TWO batch-shaped results into one
-    batch-shaped result. Keeping this to two inputs at a
-    time (a tournament-style reduce) means the prompt size
-    never grows with the total number of batches, unlike
-    sending all N batches into one synthesis call.
+    Constructs an LLM prompt to merge two batch findings into a single deduplicated set.
+    Allows progressive tournament-style aggregation without ballooning context tokens.
     """
-
     return f"""
 You are merging two sets of preliminary
 research-gap findings for the same topic
@@ -320,6 +359,10 @@ def merge_two_results(
     result_a,
     result_b,
 ):
+    """
+    Calls the LLM to synthesize two batch gap findings into one combined set.
+    Falls back to simple list concatenation if LLM request fails.
+    """
     try:
         response = manager.generate_content(
             contents=build_pairwise_merge_prompt(
@@ -342,11 +385,6 @@ def merge_two_results(
             f"non-LLM concatenation: {exc}"
         )
 
-        # Fallback: combine the two results
-        # directly without an LLM call, so a
-        # single flaky merge never loses data
-        # or crashes the whole run.
-
         merged = {
             key: (result_a.get(key, []) or [])
             + (result_b.get(key, []) or [])
@@ -362,13 +400,9 @@ def reduce_batch_results(
     batch_results,
 ):
     """
-    Tournament-style reduce: repeatedly merge pairs of
-    results until only one remains. Every individual merge
-    call only ever sees TWO batch-sized inputs, so the
-    request size stays roughly constant no matter how many
-    batches we started with.
+    Tournament-style pairwise reduction of all batch results down to a single merged result.
+    Merges pairs sequentially (round by round) to keep prompt size small and avoid rate limits.
     """
-
     results = list(
         batch_results
     )
@@ -376,7 +410,6 @@ def reduce_batch_results(
     round_number = 1
 
     while len(results) > 1:
-
         print(
             f"\nMerging batch results "
             f"(round {round_number}, "
@@ -390,35 +423,25 @@ def reduce_batch_results(
             len(results),
             2,
         ):
-
             if i + 1 < len(results):
-
                 merged = merge_two_results(
                     manager=manager,
                     topic=topic,
                     result_a=results[i],
                     result_b=results[i + 1],
                 )
-
                 next_round.append(
                     merged
                 )
-
                 time.sleep(
                     REQUEST_DELAY
                 )
-
             else:
-
-                # Odd one out this round,
-                # carry it forward unmerged.
-
                 next_round.append(
                     results[i]
                 )
 
         results = next_round
-
         round_number += 1
 
     return results[0]
@@ -430,11 +453,8 @@ def build_final_format_prompt(
     merged_result,
 ):
     """
-    This runs on the SINGLE fully-merged result, not on all
-    the original batches, so it stays small regardless of
-    how many papers/batches were analyzed upstream.
+    Constructs prompt for formatting the single merged gap findings into the final JSON report.
     """
-
     return f"""
 You are the final Research Gap Synthesis Agent.
 
@@ -501,6 +521,12 @@ def run_final_synthesis(
     plan,
     batch_results,
 ):
+    """
+    Executes reduction and final synthesis:
+    1. Reduces batch results via tournament reduction.
+    2. Runs the final formatting prompt on the consolidated findings.
+    3. Returns parsed JSON report with fallback parsing if needed.
+    """
     merged_result = reduce_batch_results(
         manager=manager,
         topic=topic,
@@ -564,10 +590,8 @@ def get_semantic_entries(
     semantic,
 ):
     """
-    Extract paper-level semantic analysis from
-    different possible semantic_analysis.json layouts.
+    Extracts paper-level semantic analysis array from various potential JSON schema keys.
     """
-
     if isinstance(
         semantic,
         list,
@@ -585,7 +609,6 @@ def get_semantic_entries(
             "results",
         ]:
             value = semantic.get(key)
-
             if isinstance(
                 value,
                 list,
@@ -600,10 +623,8 @@ def match_semantic_to_papers(
     semantic_entries,
 ):
     """
-    Try to associate semantic-analysis entries
-    with papers using title when possible.
+    Associates semantic analysis records with their corresponding paper row via title matching.
     """
-
     if not semantic_entries:
         return [
             {}
@@ -671,35 +692,36 @@ def match_semantic_to_papers(
 
 
 def main():
+    """
+    Main workflow for Research Gap Agent:
+    1. Loads relevance-evaluated papers, research plan, and semantic analysis.
+    2. Runs batched gap extractions followed by tournament pairwise merging.
+    3. Synthesizes final consolidated gap report and saves to research_gaps.json.
+    """
     print("=" * 80)
     print("RESEARCH GAP AGENT")
     print("=" * 80)
 
     topic = get_topic()
-
     run_dir = get_run_dir()
 
     plan_file = os.path.join(
         run_dir,
         "research_plan.json",
     )
-
     semantic_file = os.path.join(
         run_dir,
         "analysis",
         "semantic_analysis.json",
     )
-
     papers_file = os.path.join(
         run_dir,
         "relevance_evaluated.csv",
     )
-
     output_dir = os.path.join(
         run_dir,
         "gaps",
     )
-
     output_file = os.path.join(
         output_dir,
         "research_gaps.json",
@@ -742,7 +764,6 @@ def main():
             "\nDRY RUN: "
             "Skipping Gemini gap analysis."
         )
-
         result = dry_gaps(
             topic,
             df,
@@ -872,11 +893,9 @@ def main():
     print(
         "\nResearch gap analysis saved to:"
     )
-
     print(
         output_file
     )
-
     print(
         "\nGap analysis complete."
     )

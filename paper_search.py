@@ -1,3 +1,17 @@
+"""
+Literature Retrieval Agent (OpenAlex Paper Search)
+--------------------------------------------------
+Stage 2 in the Multi-Agent Literature Survey System.
+
+Role & Objective:
+- Queries the OpenAlex academic API (works endpoint) for candidate research papers.
+- Implements exponential backoff retry logic and handles rate limits (HTTP 429).
+- Reconstructs full paper abstracts from OpenAlex's inverted index format.
+- Computes baseline relevance scores using n-gram phrase and keyword matching.
+- Extracts citation count, publication year, authors, DOI, and landing page URLs.
+- Saves candidate papers to `outputs/<topic>/candidate_papers.csv`.
+"""
+
 import os
 import re
 import sys
@@ -48,7 +62,9 @@ STOPWORDS = {
 
 
 def get_run_dir():
-
+    """
+    Returns the designated output folder for this run from RUN_DIR (default: 'outputs').
+    """
     return os.getenv(
         "RUN_DIR",
         "outputs",
@@ -56,21 +72,19 @@ def get_run_dir():
 
 
 def get_topic():
-
+    """
+    Retrieves the research topic from command-line arguments or prompts user input.
+    """
     if len(sys.argv) > 1:
-
         topic = " ".join(
             sys.argv[1:]
         ).strip()
-
     else:
-
         topic = input(
             "Research topic: "
         ).strip()
 
     if not topic:
-
         raise ValueError(
             "Research topic cannot be empty."
         )
@@ -79,7 +93,9 @@ def get_topic():
 
 
 def normalize(text):
-
+    """
+    Normalizes text by lowercasing, removing special characters, and collapsing whitespace.
+    """
     text = str(
         text or ""
     ).lower()
@@ -100,14 +116,18 @@ def normalize(text):
 
 
 def tokenize(text):
-
+    """
+    Splits normalized text into a list of whitespace-separated word tokens.
+    """
     return normalize(
         text
     ).split()
 
 
 def keywords(topic):
-
+    """
+    Extracts significant single-word keywords from topic, filtering out stopwords.
+    """
     return [
         word
         for word in tokenize(topic)
@@ -119,26 +139,23 @@ def keywords(topic):
 
 
 def phrases(topic):
-
+    """
+    Extracts bi-gram and tri-gram key phrases from the topic string for phrase matching.
+    """
     words = tokenize(topic)
-
     result = []
 
     for size in [2, 3]:
-
         for i in range(
             len(words) - size + 1
         ):
-
             phrase = words[
                 i:i + size
             ]
-
             if all(
                 word not in STOPWORDS
                 for word in phrase
             ):
-
                 result.append(
                     " ".join(phrase)
                 )
@@ -149,18 +166,18 @@ def phrases(topic):
 
 
 def reconstruct_abstract(index):
-
+    """
+    Reconstructs full human-readable abstract text from OpenAlex's
+    inverted index dictionary: {word: [position_indices]}.
+    """
     if not index:
         return ""
 
     words = []
-
     for word, positions in (
         index.items()
     ):
-
         for position in positions:
-
             words.append(
                 (
                     position,
@@ -183,17 +200,20 @@ def relevance_score(
     title,
     abstract,
 ):
-
+    """
+    Calculates a heuristic baseline relevance score (0-100+) between paper and topic.
+    Awards points for:
+    - Full topic match in title (+20)
+    - Key phrase match in title (+8) or abstract (+3)
+    - Keyword match in title (+4) or abstract (+1)
+    """
     title_text = normalize(
         title
     )
-
     abstract_text = normalize(
         abstract
     )
-
     score = 0
-
     topic_text = normalize(
         topic
     )
@@ -202,30 +222,24 @@ def relevance_score(
         topic_text
         and topic_text in title_text
     ):
-
         score += 20
 
     for phrase in phrases(topic):
-
         if phrase in title_text:
             score += 8
-
         if phrase in abstract_text:
             score += 3
 
     title_tokens = set(
         tokenize(title)
     )
-
     abstract_tokens = set(
         tokenize(abstract)
     )
 
     for word in keywords(topic):
-
         if word in title_tokens:
             score += 4
-
         if word in abstract_tokens:
             score += 1
 
@@ -234,13 +248,10 @@ def relevance_score(
 
 def search(topic):
     """
-    Fetch candidate papers from OpenAlex with exponential-backoff retry.
-
-    Retries on HTTP 429 (rate limit) and transient 5xx errors.
-    Respects the Retry-After response header when present and reasonable.
-    Raises a clear RuntimeError if all retries are exhausted.
+    Queries the OpenAlex API for candidate papers matching the topic.
+    Includes exponential backoff retry mechanism to gracefully handle rate limits (HTTP 429).
+    Returns a list of raw work objects from the API.
     """
-
     params = {
         "search": topic,
         "per-page": CANDIDATE_COUNT,
@@ -255,14 +266,12 @@ def search(topic):
     last_error = None
 
     for attempt in range(1, MAX_RETRIES + 1):
-
         print(
             f"OpenAlex request attempt "
             f"{attempt}/{MAX_RETRIES}"
         )
 
         try:
-
             response = requests.get(
                 OPENALEX_URL,
                 params=params,
@@ -312,7 +321,6 @@ def search(topic):
                     f"Retrying in {delay} seconds..."
                 )
                 time.sleep(delay)
-
             else:
                 print(
                     f"OpenAlex {label}. "
@@ -320,9 +328,7 @@ def search(topic):
                 )
 
         except requests.exceptions.RequestException as exc:
-
             last_error = str(exc)
-
             if attempt < MAX_RETRIES:
                 delay = BACKOFF_BASE ** attempt
                 print(
@@ -330,7 +336,6 @@ def search(topic):
                     f"Retrying in {delay} seconds..."
                 )
                 time.sleep(delay)
-
             else:
                 print(
                     f"OpenAlex request failed: {exc}. "
@@ -346,25 +351,24 @@ def search(topic):
 
 
 def extract(work):
-
+    """
+    Transforms a raw OpenAlex work dictionary into a clean, standardized paper dictionary.
+    Extracts title, authors list, year, abstract, citation_count, DOI, and landing URL.
+    """
     authors = []
-
     for authorship in (
         work.get("authorships")
         or []
     ):
-
         author = (
             authorship.get(
                 "author"
             )
             or {}
         )
-
         name = author.get(
             "display_name"
         )
-
         if name:
             authors.append(name)
 
@@ -425,13 +429,16 @@ def extract(work):
 
 
 def main():
-
+    """
+    Main function for the Literature Retrieval Agent.
+    Fetches papers from OpenAlex, computes baseline scores, sorts by relevance,
+    and writes candidate_papers.csv into the output directory.
+    """
     print("=" * 80)
     print("OPENALEX LITERATURE RETRIEVAL")
     print("=" * 80)
 
     topic = get_topic()
-
     run_dir = get_run_dir()
 
     os.makedirs(
@@ -448,19 +455,15 @@ def main():
     )
 
     if not works:
-
         raise RuntimeError(
             "OpenAlex returned no papers."
         )
 
     papers = []
-
     for work in works:
-
         paper = extract(
             work
         )
-
         paper[
             "baseline_score"
         ] = relevance_score(
@@ -468,7 +471,6 @@ def main():
             paper["title"],
             paper["abstract"],
         )
-
         papers.append(
             paper
         )
@@ -501,12 +503,10 @@ def main():
         newline="",
         encoding="utf-8",
     ) as file:
-
         writer = csv.DictWriter(
             file,
             fieldnames=fields,
         )
-
         writer.writeheader()
         writer.writerows(
             papers
@@ -516,7 +516,6 @@ def main():
         f"\nRetrieved "
         f"{len(papers)} candidate papers."
     )
-
     print(
         f"Saved to:\n{output}"
     )

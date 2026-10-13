@@ -1,3 +1,19 @@
+"""
+Planning Agent Module
+---------------------
+Stage 1 in the Multi-Agent Literature Survey System.
+
+Role & Objective:
+- Takes a user-specified research topic as input.
+- Formulates a structured research plan consisting of:
+    1. Key research questions to guide the literature review.
+    2. Academic search keywords and phrases.
+    3. Categorization taxonomy / research themes.
+    4. Search and evaluation strategy.
+    5. Information extraction fields.
+- Saves the resulting plan to `outputs/<topic>/research_plan.json`.
+"""
+
 import os
 import sys
 import json
@@ -10,6 +26,10 @@ from gemini_client import (
 
 
 def get_run_dir():
+    """
+    Determines the output directory for storing run artifacts.
+    Checks the RUN_DIR environment variable (default: 'outputs').
+    """
     return os.getenv(
         "RUN_DIR",
         "outputs",
@@ -17,7 +37,10 @@ def get_run_dir():
 
 
 def is_dry_run():
-
+    """
+    Checks whether the agent is executing in 'DRY_RUN' mode.
+    Dry-run mode avoids making external LLM API calls and uses deterministic templates.
+    """
     return os.getenv(
         "DRY_RUN",
         "0",
@@ -29,21 +52,20 @@ def is_dry_run():
 
 
 def get_topic():
-
+    """
+    Extracts the research topic from command-line arguments (sys.argv)
+    or prompts the user for interactive terminal input if none provided.
+    """
     if len(sys.argv) > 1:
-
         topic = " ".join(
             sys.argv[1:]
         ).strip()
-
     else:
-
         topic = input(
             "Research topic: "
         ).strip()
 
     if not topic:
-
         raise ValueError(
             "Research topic cannot be empty."
         )
@@ -52,27 +74,29 @@ def get_topic():
 
 
 def clean_json(text):
-
+    """
+    Strips markdown code fences (```json ... ```) from LLM output
+    to ensure clean, parsable JSON text.
+    """
     text = text.strip()
-
     text = text.replace(
         "```json",
         "",
     )
-
     text = text.replace(
         "```",
         "",
     )
-
     return text.strip()
 
 
 def create_dry_plan(topic):
-
+    """
+    Generates a deterministic fallback research plan for dry-run / testing mode
+    without calling the Gemini/Groq LLM API.
+    """
     return {
         "research_topic": topic,
-
         "research_questions": [
             f"What are the major research themes within {topic}?",
             f"What methods and approaches are used in {topic} research?",
@@ -80,7 +104,6 @@ def create_dry_plan(topic):
             f"What findings have been reported in {topic} research?",
             f"What limitations and research gaps remain in {topic}?",
         ],
-
         "search_keywords": [
             topic,
             f"{topic} review",
@@ -90,7 +113,6 @@ def create_dry_plan(topic):
             f"{topic} challenges",
             f"{topic} research gaps",
         ],
-
         "research_categories": [
             "Methods and approaches",
             "Applications",
@@ -99,7 +121,6 @@ def create_dry_plan(topic):
             "Challenges and limitations",
             "Future research",
         ],
-
         "search_strategy": [
             "Search academic literature using the topic.",
             "Retrieve candidate papers.",
@@ -107,7 +128,6 @@ def create_dry_plan(topic):
             "Analyze methodologies and findings.",
             "Identify limitations and research gaps.",
         ],
-
         "expected_information": [
             "Research objective",
             "Methodology or approach",
@@ -121,15 +141,17 @@ def create_dry_plan(topic):
 
 
 def create_plan(topic):
-
+    """
+    Generates a tailored research plan for the given topic.
+    Calls the LLM (Gemini or Groq fallback) with structured prompt instructions,
+    then parses and returns the JSON output.
+    """
     if is_dry_run():
-
         return create_dry_plan(
             topic
         )
 
     load_dotenv()
-
     manager = get_gemini_manager()
 
     prompt = f"""
@@ -184,13 +206,16 @@ Use:
 
 
 def main():
-
+    """
+    Main entry point for Planning Agent.
+    Orchestrates topic retrieval, output directory creation, plan generation,
+    and writing research_plan.json.
+    """
     print("=" * 80)
     print("PLANNING AGENT")
     print("=" * 80)
 
     topic = get_topic()
-
     run_dir = get_run_dir()
 
     os.makedirs(
@@ -217,7 +242,6 @@ def main():
         "w",
         encoding="utf-8",
     ) as file:
-
         json.dump(
             plan,
             file,

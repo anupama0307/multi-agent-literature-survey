@@ -1,3 +1,27 @@
+"""
+Final Report Generation Agent
+-----------------------------
+Stage 7 in the Multi-Agent Literature Survey System.
+
+Role & Objective:
+- Consolidates all outputs across the pipeline:
+    * Research plan (`research_plan.json`)
+    * Filtered candidate papers (`relevance_evaluated.csv`)
+    * Quantitative analysis (`basic_analysis.json`)
+    * Qualitative semantic analysis (`semantic_analysis.json`)
+    * Research gaps and limitations (`research_gaps.json`)
+- Runs batched paper summaries and tournament-style pairwise reduce to prevent LLM context overflows.
+- Synthesizes a publication-grade academic survey structure:
+    * Title, Abstract, Introduction, Objectives
+    * Accurate OpenAlex/heuristic methodology description
+    * Paper-by-paper analyses & comparative synthesis
+    * Research gaps, trends, future directions, conclusions, and references.
+- Exports outputs into multiple formats:
+    * `final_report.json`
+    * `final_literature_survey.md`
+    * `final_literature_survey.pdf` (via ReportLab styling).
+"""
+
 import os
 import sys
 import json
@@ -13,6 +37,9 @@ REQUEST_DELAY = 5
 
 
 def get_run_dir():
+    """
+    Returns the designated output folder for the report from RUN_DIR (default: 'outputs').
+    """
     return os.getenv(
         "RUN_DIR",
         "outputs",
@@ -20,6 +47,10 @@ def get_run_dir():
 
 
 def is_dry_run():
+    """
+    Checks if execution is in dry-run mode (DRY_RUN=1).
+    Dry-run skips calling the LLM and creates a deterministic placeholder report.
+    """
     return os.getenv(
         "DRY_RUN",
         "0",
@@ -31,6 +62,9 @@ def is_dry_run():
 
 
 def get_topic():
+    """
+    Retrieves the research topic string from command-line arguments or prompts user input.
+    """
     if len(sys.argv) > 1:
         topic = " ".join(
             sys.argv[1:]
@@ -49,6 +83,9 @@ def get_topic():
 
 
 def clean_json(text):
+    """
+    Strips markdown code blocks (```json ... ```) to extract clean JSON string.
+    """
     text = text.strip()
 
     if text.startswith("```"):
@@ -74,6 +111,9 @@ def dry_report(
     papers,
     gaps,
 ):
+    """
+    Creates a deterministic placeholder report structure for dry-run testing.
+    """
     return {
         "title": (
             f"A Literature Survey on {topic}"
@@ -159,6 +199,12 @@ def dry_report(
 
 
 def markdown(report):
+    """
+    Renders the structured report dictionary into standard GitHub-flavored Markdown text.
+    Constructs all sections: Title, Abstract, Introduction, Objectives, Methodology,
+    Selected Papers table/list, Individual Paper Analyses, Cross-Paper Comparison,
+    Findings, Gaps, Future Directions, Conclusions, and References.
+    """
     lines = []
 
     lines.append(
@@ -368,6 +414,11 @@ def build_batch_prompt(
     basic_batch,
     semantic_batch,
 ):
+    """
+    Constructs an LLM prompt to summarize a single batch of 5 papers.
+    Embeds research questions, candidate paper abstracts, and their corresponding
+    semantic analysis extractions to formulate grounded per-paper analyses and themes.
+    """
     return f"""
 You are an academic literature analysis assistant.
 
@@ -435,6 +486,10 @@ def run_batch(
     batch_number,
     total_batches,
 ):
+    """
+    Sends a batch of papers to Gemini/Groq for initial batch-level summarization.
+    Returns parsed dictionary or default empty dictionary upon failure.
+    """
     print(
         f"\nReport batch "
         f"{batch_number}/{total_batches} "
@@ -477,6 +532,9 @@ def run_batch(
 
 
 def get_paper_entries(data):
+    """
+    Extracts paper analysis list from nested data formats or key alternatives.
+    """
     if isinstance(
         data,
         list,
@@ -508,6 +566,9 @@ def match_analysis_to_papers(
     papers,
     analysis_entries,
 ):
+    """
+    Matches semantic analysis entries to papers in the batch based on paper title.
+    """
     if not analysis_entries:
         return [
             {}
@@ -596,6 +657,10 @@ def build_pairwise_merge_prompt(
     result_a,
     result_b,
 ):
+    """
+    Constructs an LLM prompt to merge two batch report summaries into a unified summary.
+    Maintains all paper entries while synthesizing common findings and trends.
+    """
     return f"""
 You are merging two batch-level literature
 analysis summaries for the same topic into one
@@ -649,6 +714,10 @@ def merge_two_results(
     result_a,
     result_b,
 ):
+    """
+    Combines two batch report summaries via Gemini/Groq LLM call.
+    Falls back to deterministic concatenation on error to guarantee no data loss.
+    """
     try:
         response = manager.generate_content(
             contents=build_pairwise_merge_prompt(
@@ -711,6 +780,10 @@ def reduce_batch_results(
     topic,
     batch_results,
 ):
+    """
+    Executes tournament-style reduce across all batch summaries down to one consolidated summary.
+    Maintains fixed token window per LLM call regardless of paper collection size.
+    """
     results = list(
         batch_results
     )
@@ -773,7 +846,10 @@ def reduce_batch_results(
 # ================================================================
 
 def trim_papers_for_final_prompt(papers):
-
+    """
+    Strips raw abstracts and extra metadata from papers, retaining only essential
+    fields (title, authors, year, url) to minimize prompt token overhead.
+    """
     trimmed = []
 
     for paper in papers:
@@ -887,6 +963,11 @@ def build_final_report_prompt(
     gaps,
     merged_result,
 ):
+    """
+    Constructs the prompt that guides LLM synthesis of the entire academic survey report.
+    Enforces factual reporting of OpenAlex search pipeline and prohibits hallucinating
+    databases (like PubMed/Scopus) or unexecuted screening methods.
+    """
     trimmed_papers = trim_papers_for_final_prompt(
         papers
     )
@@ -945,7 +1026,7 @@ evidence.
 Do NOT claim that Boolean database searches, citation
 chaining, forward/backward snowballing, PRISMA screening,
 or other search procedures were performed unless they are
-explicitly present in the supplied evidence.
+explicitpt present in the supplied evidence.
 
 Do NOT invent search dates, search strings, inclusion or
 exclusion criteria, screening counts, database counts,
@@ -1022,13 +1103,19 @@ Return ONLY valid JSON:
 
 
 def main():
-
+    """
+    Main orchestration function for the Report Agent:
+    1. Loads evaluated papers, research plan, basic bibliometrics, semantic analyses, and gaps.
+    2. Runs batched paper summaries and tournament pairwise reduction.
+    3. Invokes Gemini/Groq for final academic report synthesis.
+    4. Writes final_report.json, generates final_literature_survey.md,
+       and automatically exports final_literature_survey.pdf via ReportLab.
+    """
     print("=" * 80)
     print("REPORT AGENT")
     print("=" * 80)
 
     topic = get_topic()
-
     run_dir = get_run_dir()
 
     plan_file = os.path.join(

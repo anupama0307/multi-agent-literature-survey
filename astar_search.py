@@ -332,10 +332,18 @@ def astar(
 # ──────────────────────────── main routine ────────────────────────────────
 
 def get_run_dir() -> str:
+    """
+    Returns the target output directory for reading candidates and writing A* outputs.
+    Defaults to 'outputs' if RUN_DIR environment variable is not defined.
+    """
     return os.getenv("RUN_DIR", "outputs")
 
 
 def get_topic() -> str:
+    """
+    Retrieves the research topic string either from command line arguments (sys.argv)
+    or by prompting for interactive input in the terminal.
+    """
     if len(sys.argv) > 1:
         topic = " ".join(sys.argv[1:]).strip()
     else:
@@ -346,6 +354,14 @@ def get_topic() -> str:
 
 
 def main() -> None:
+    """
+    Main execution workflow for A* paper selection:
+    1. Loads candidate_papers.csv from the run directory.
+    2. Constructs the paper similarity graph (Topic node 0 + Paper nodes 1..N).
+    3. Runs A* graph search to discover the shortest path and optimal ranking.
+    4. Enriches and reorders candidate_papers.csv with A* metrics (rank, f, g, h).
+    5. Generates structured JSON metadata saved to astar_results.json.
+    """
     print("=" * 80)
     print("A* PAPER SELECTION")
     print("=" * 80)
