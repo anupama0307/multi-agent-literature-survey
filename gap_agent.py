@@ -512,19 +512,52 @@ def run_final_synthesis(
         "on merged gap findings..."
     )
 
-    response = manager.generate_content(
-        contents=build_final_format_prompt(
-            topic=topic,
-            plan=plan,
-            merged_result=merged_result,
+    try:
+        response = manager.generate_content(
+            contents=build_final_format_prompt(
+                topic=topic,
+                plan=plan,
+                merged_result=merged_result,
+            )
         )
-    )
 
-    text = clean_json(
-        response.text
-    )
+        text = clean_json(
+            response.text
+        )
 
-    return json.loads(text)
+        return json.loads(text)
+    except Exception as exc:
+        print(
+            f"\nWARNING: Final gap formatting JSON parse failed: {exc}"
+        )
+        print(
+            "Falling back to structuring merged findings directly."
+        )
+        return {
+            "research_topic": topic,
+            "research_gaps": merged_result.get(
+                "batch_gap_findings", []
+            ),
+            "common_limitations": merged_result.get(
+                "common_limitations", []
+            ),
+            "well_studied_areas": merged_result.get(
+                "well_studied_areas", []
+            ),
+            "under_studied_areas": merged_result.get(
+                "under_studied_areas", []
+            ),
+            "methodological_differences_or_tensions": merged_result.get(
+                "methodological_differences_or_tensions", []
+            ),
+            "future_research_directions": merged_result.get(
+                "future_research_directions", []
+            ),
+            "overall_gap_summary": (
+                f"Identified {len(merged_result.get('batch_gap_findings', []))} "
+                f"key research gaps and limitations across the analyzed literature for {topic}."
+            ),
+        }
 
 
 def get_semantic_entries(
