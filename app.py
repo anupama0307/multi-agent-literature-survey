@@ -1208,14 +1208,33 @@ if st.session_state["pipeline_done"] or st.session_state["pipeline_failed"]:
         if md_path.exists():
             md_text = md_path.read_text(encoding="utf-8")
 
-            # Download button
-            st.download_button(
-                label="⬇️ Download Markdown Report",
-                data=md_text,
-                file_name=f"literature_survey_{safe_name(topic)}.md",
-                mime="text/markdown",
-                key="dl_md",
-            )
+            # Download buttons (Markdown and PDF)
+            col_dl1, col_dl2 = st.columns([1, 1])
+            with col_dl1:
+                st.download_button(
+                    label="⬇️ Download Markdown (.md)",
+                    data=md_text,
+                    file_name=f"literature_survey_{safe_name(topic)}.md",
+                    mime="text/markdown",
+                    key="dl_md",
+                )
+            with col_dl2:
+                pdf_path = run_dir / "report" / "final_literature_survey.pdf"
+                if not pdf_path.exists():
+                    try:
+                        from export_to_pdf import markdown_to_pdf
+                        markdown_to_pdf(md_path, pdf_path)
+                    except Exception:
+                        pass
+                if pdf_path.exists():
+                    with open(pdf_path, "rb") as _pdf_file:
+                        st.download_button(
+                            label="📕 Download PDF Report (.pdf)",
+                            data=_pdf_file.read(),
+                            file_name=f"literature_survey_{safe_name(topic)}.pdf",
+                            mime="application/pdf",
+                            key="dl_pdf",
+                        )
 
             st.markdown('<div class="section-title">📝 Full Literature Survey</div>',
                         unsafe_allow_html=True)

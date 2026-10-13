@@ -1372,6 +1372,25 @@ def main():
         markdown_file
     )
 
+    pdf_file = os.path.join(
+        report_dir,
+        "final_literature_survey.pdf",
+    )
+    try:
+        from export_to_pdf import markdown_to_pdf
+        from pathlib import Path
+        markdown_to_pdf(Path(markdown_file), Path(pdf_file))
+        print(
+            "\nPDF literature survey saved to:"
+        )
+        print(
+            pdf_file
+        )
+    except Exception as pdf_err:
+        print(
+            f"\n(PDF generation skipped: {pdf_err})"
+        )
+
     print(
         "\nReport generation complete."
     )
