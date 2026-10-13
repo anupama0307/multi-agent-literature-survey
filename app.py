@@ -40,6 +40,7 @@ OUTPUTS_DIR = BASE_DIR / "outputs"
 
 PLANNING    = BASE_DIR / "planning_agent.py"
 PAPER_SEARCH= BASE_DIR / "paper_search.py"
+ASTAR       = BASE_DIR / "astar_search.py"
 RELEVANCE   = BASE_DIR / "relevance_agent.py"
 ANALYSIS    = BASE_DIR / "analysis_agent.py"
 GAP         = BASE_DIR / "gap_agent.py"
@@ -48,6 +49,7 @@ REPORT      = BASE_DIR / "report_agent.py"
 PIPELINE_STAGES = [
     ("🗺️  Planning",           PLANNING),
     ("📚  Literature Retrieval", PAPER_SEARCH),
+    ("⭐  A* Paper Selection",   ASTAR),
     ("🔍  Relevance Filtering",  RELEVANCE),
     ("🧠  Semantic Analysis",    ANALYSIS),
     ("🕳️  Gap Identification",   GAP),
